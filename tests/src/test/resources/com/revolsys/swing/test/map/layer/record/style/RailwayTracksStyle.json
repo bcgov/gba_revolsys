@@ -1,0 +1,85 @@
+{
+  "j:type":"scaleStyle",
+  "name":"Railways (By Scale)",
+  "styles":[
+    {
+      "j:type":"filterStyle",
+      "minimumScale":80000,
+      "name":"< 1:80,000 (By Type)",
+      "styles":[
+        {
+          "filter":{
+            "j:type":"sqlFilter",
+            "query":"TRACK_USER1_ENGLISH_NAME = 'SkyTrain'"
+          },
+          "j:type":"multipleStyle",
+          "name":"Sky Train",
+          "styles":[
+            {
+              "j:type":"geometryStyle",
+              "lineColor":"rgba(94,157,98,0.33725490196078434)",
+              "lineOpacity":86,
+              "lineWidth":"12 pnt",
+              "name":"Track"
+            },
+            {
+              "j:type":"geometryStyle",
+              "lineCap":"BUTT",
+              "lineColor":"rgb(202,226,204)",
+              "lineDashArray":[
+                2
+              ],
+              "lineWidth":"5 pnt",
+              "name":"Dash"
+            },
+            {
+              "j:type":"textStyle",
+              "minimumScale":8000,
+              "name":"Track Name",
+              "textBoxColor":"rgb(224,234,225)",
+              "textFaceName":"BC Sans",
+              "textFill":"rgb(0,71,5)",
+              "textName":"[TRACK_NAME] Sky Train"
+            }
+          ]
+        },
+        {
+          "j:type":"multipleStyle",
+          "name":"Railway Track",
+          "styles":[
+            {
+              "j:type":"geometryStyle",
+              "lineColor":"rgba(157,110,61,0.6470588235294118)",
+              "lineOpacity":165,
+              "lineWidth":"12 pnt",
+              "name":"Track",
+              "polygonFill":"Navy",
+              "polygonFillOpacity":127
+            },
+            {
+              "j:type":"geometryStyle",
+              "lineCap":"BUTT",
+              "lineColor":"rgb(234,222,210)",
+              "lineDashArray":[
+                2
+              ],
+              "lineWidth":"5 pnt",
+              "name":"Dash"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "j:type":"geometryStyle",
+      "lineCap":"BUTT",
+      "lineColor":"rgb(233,203,173)",
+      "lineDashArray":[
+        2
+      ],
+      "lineWidth":"4 pnt",
+      "maximumScale":80000,
+      "name":"> 1:80,000"
+    }
+  ]
+}
