@@ -152,7 +152,7 @@ public class SelectMapUnitsPerPixel extends JComboBox<Double>
         setToolTipText(toolTip);
         final List<Double> unitsPerPixelList = this.viewport.getUnitsPerPixelList();
 
-        if (!unitsPerPixelList.equals(unitsPerPixelList)) {
+        if (!unitsPerPixelList.equals(this.unitsPerPixelList)) {
           this.unitsPerPixelList = unitsPerPixelList;
           final ComboBoxModel<Double> model = newModel(unitsPerPixelList);
           setModel(model);
