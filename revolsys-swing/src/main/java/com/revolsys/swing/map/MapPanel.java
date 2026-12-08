@@ -105,6 +105,11 @@ public class MapPanel extends JPanel implements GeometryFactoryProxy, PropertyCh
 
   private static final long serialVersionUID = 1L;
 
+  /**
+   * for zooming - number of wheel notches to double zoom level
+   */
+  private static final int WHEEL_NOTCHES_PER_DOUBLING = 4;
+
   public static MapPanel getMapPanel(final Layer layer) {
     if (layer == null) {
       return null;
@@ -1301,35 +1306,7 @@ public class MapPanel extends JPanel implements GeometryFactoryProxy, PropertyCh
           newUnitsPerPixel = this.viewport.getUnitsPerPixel(newScale);
         }
       }
-      final Viewport2D viewport = getViewport();
-      final BoundingBox boundingBox = getBoundingBox();
-      final double width = boundingBox.getWidth();
-      final double height = boundingBox.getHeight();
-
-      final double viewWidthPixels = viewport.getViewWidthPixels();
-      final double newWidth = viewWidthPixels * newUnitsPerPixel;
-
-      final double viewHeightPixels = viewport.getViewHeightPixels();
-      final double newHeight = viewHeightPixels * newUnitsPerPixel;
-
-      final double x = mapPoint.getX();
-      final double x1 = boundingBox.getMinX();
-      final double deltaX = x - x1;
-      final double percentX = deltaX / width;
-      final double newDeltaX = newWidth * percentX;
-      final double newX1 = x - newDeltaX;
-
-      final double y = mapPoint.getY();
-      final double y1 = boundingBox.getMinY();
-      final double deltaY = y - y1;
-      final double percentY = deltaY / height;
-      final double newDeltaY = newHeight * percentY;
-      final double newY1 = y - newDeltaY;
-
-      final GeometryFactory newGeometryFactory = boundingBox.getGeometryFactory();
-      final BoundingBox newBoundingBox = newGeometryFactory.newBoundingBox(newX1, newY1,
-        newX1 + newWidth, newY1 + newHeight);
-      setBoundingBox(newBoundingBox);
+      zoomToUnitsPerPixel(mapPoint, newUnitsPerPixel);
     }
   }
 
@@ -1347,6 +1324,44 @@ public class MapPanel extends JPanel implements GeometryFactoryProxy, PropertyCh
 
   public void zoomPrevious() {
     setZoomHistoryIndex(this.zoomHistoryIndex - 1);
+  }
+
+  /**
+   * Zoom in or out by whole steps on a fixed sequence of zoom levels, keeping the
+   * point under the mouse fixed on screen.
+   * <p>
+   * The levels are 2^(k / WHEEL_NOTCHES_PER_DOUBLING) units per pixel, so
+   * {@value #WHEEL_NOTCHES_PER_DOUBLING} steps halve or double the resolution.
+   * The current resolution is first rounded to the nearest level, so one step in
+   * followed by one step out returns to the same level. The viewport may then
+   * round the result slightly (see Viewport2D.setBoundingBox).
+   *
+   * @param mapPoint The point under the mouse, which stays fixed on screen.
+   * @param wheelNotches Number of steps: negative to zoom in, positive to zoom out.
+   *
+   */
+  public void zoomSmooth(final Point mapPoint, final int wheelNotches) {
+    if (wheelNotches != 0) {
+      final double oldUnitsPerPixel = getUnitsPerPixel();
+
+      // find the closest break in between the units
+      // doing it this way ensures no rounding issues when you zoom in one
+      // and zoom out one you end up at the same scale
+      final double level = Math
+        .round(Math.log(oldUnitsPerPixel) / Math.log(2) * WHEEL_NOTCHES_PER_DOUBLING);
+      double newUnitsPerPixel = Math.pow(2, (level + wheelNotches) / WHEEL_NOTCHES_PER_DOUBLING);
+
+      final double minUnitsPerPixel = this.viewport.getMinUnitsPerPixel();
+      final double maxUnitsPerPixel = this.viewport.getMaxUnitsPerPixel();
+      if (minUnitsPerPixel > 0 && newUnitsPerPixel < minUnitsPerPixel) {
+        newUnitsPerPixel = minUnitsPerPixel;
+      } else if (maxUnitsPerPixel > 0 && newUnitsPerPixel > maxUnitsPerPixel) {
+        newUnitsPerPixel = maxUnitsPerPixel;
+      }
+      if (newUnitsPerPixel != oldUnitsPerPixel) {
+        zoomToUnitsPerPixel(mapPoint, newUnitsPerPixel);
+      }
+    }
   }
 
   /**
@@ -1397,6 +1412,35 @@ public class MapPanel extends JPanel implements GeometryFactoryProxy, PropertyCh
     if (!boundingBox.isEmpty()) {
       zoomToBoundingBox(boundingBox);
     }
+  }
+
+  public void zoomToUnitsPerPixel(final Point mapPoint, final double newUnitsPerPixel) {
+    final Viewport2D viewport = getViewport();
+    final BoundingBox boundingBox = getBoundingBox();
+    final double width = boundingBox.getWidth();
+    final double height = boundingBox.getHeight();
+
+    final double newWidth = viewport.getViewWidthPixels() * newUnitsPerPixel;
+    final double newHeight = viewport.getViewHeightPixels() * newUnitsPerPixel;
+
+    final double x = mapPoint.getX();
+    final double x1 = boundingBox.getMinX();
+    final double deltaX = x - x1;
+    final double percentX = deltaX / width;
+    final double newDeltaX = newWidth * percentX;
+    final double newX1 = x - newDeltaX;
+
+    final double y = mapPoint.getY();
+    final double y1 = boundingBox.getMinY();
+    final double deltaY = y - y1;
+    final double percentY = deltaY / height;
+    final double newDeltaY = newHeight * percentY;
+    final double newY1 = y - newDeltaY;
+
+    final GeometryFactory newGeometryFactory = boundingBox.getGeometryFactory();
+    final BoundingBox newBoundingBox = newGeometryFactory.newBoundingBox(newX1, newY1,
+      newX1 + newWidth, newY1 + newHeight);
+    setBoundingBox(newBoundingBox);
   }
 
   public void zoomToWorld() {
