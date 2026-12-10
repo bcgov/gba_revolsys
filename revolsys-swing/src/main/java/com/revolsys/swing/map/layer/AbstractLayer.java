@@ -112,6 +112,16 @@ public abstract class AbstractLayer extends BaseObjectWithProperties
 
   private static final AtomicLong ID_GEN = new AtomicLong();
 
+  private static Predicate<Layer> nameEditable = layer -> true;
+
+  /**
+   * Decides whether a layer's name can be changed in its properties dialog. An application
+   * that finds layers by name can use this to stop users renaming them.
+   */
+  public static void setNameEditable(final Predicate<Layer> nameEditable) {
+    AbstractLayer.nameEditable = nameEditable == null ? layer -> true : nameEditable;
+  }
+
   public static final String PLUGIN_TABLE_VIEW = "tableView";
 
   public static void initializeMenu() {
@@ -843,7 +853,11 @@ public abstract class AbstractLayer extends BaseObjectWithProperties
     final ValueField panel = new ValueField(this);
     Borders.titled(panel, "General");
     final Field nameField = (Field)SwingUtil.addObjectField(panel, this, "name");
-    Property.addListener(nameField, "name", this.beanPropertyListener);
+    if (nameEditable.test(this)) {
+      Property.addListener(nameField, "name", this.beanPropertyListener);
+    } else {
+      nameField.setFieldEditable(false);
+    }
 
     final String type = Property.get(this, "type");
     final String typeLabel = CaseConverter.toCapitalizedWords(type);

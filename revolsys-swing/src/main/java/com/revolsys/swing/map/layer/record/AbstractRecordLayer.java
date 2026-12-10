@@ -347,7 +347,8 @@ public abstract class AbstractRecordLayer extends AbstractLayer implements
       menu.addGroup(0, "table");
       menu.addGroup(2, "edit");
       menu.addGroup(3, "tools");
-      menu.addGroup(4, "dnd");
+      menu.addGroup(4, "style");
+      menu.addGroup(5, "dnd");
 
       final Predicate<AbstractRecordLayer> exists = AbstractRecordLayer::isExists;
 
@@ -401,7 +402,7 @@ public abstract class AbstractRecordLayer extends AbstractLayer implements
         canAdd.and(AbstractRecordLayer::isCanPasteRecords), AbstractRecordLayer::pasteRecords,
         true);
 
-      menu.addMenuItem("layer", 0, "Layer Style", "palette", AbstractRecordLayer::isHasGeometry,
+      menu.addMenuItem("style", 0, "Layer Style", "palette", AbstractRecordLayer::isHasGeometry,
         (final AbstractRecordLayer layer) -> layer.showProperties("Style"), false);
 
       PreferenceFields.addField("com.revolsys.gis", PREFERENCE_NEW_RECORD_SHOWS_FORM);
