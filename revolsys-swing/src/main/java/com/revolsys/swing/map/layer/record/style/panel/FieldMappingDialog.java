@@ -1,25 +1,37 @@
 package com.revolsys.swing.map.layer.record.style.panel;
 
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.awt.Rectangle;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import javax.swing.BorderFactory;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.Scrollable;
+import javax.swing.SwingConstants;
+import javax.swing.UIManager;
 
-import org.jdesktop.swingx.VerticalLayout;
-
-import com.revolsys.swing.Borders;
-import com.revolsys.swing.component.BasePanel;
+import com.revolsys.record.schema.RecordDefinition;
+import com.revolsys.swing.SwingUtil;
 import com.revolsys.swing.component.ValueField;
 import com.revolsys.swing.field.ComboBox;
-import com.revolsys.swing.layout.GroupLayouts;
 import com.revolsys.swing.map.layer.record.AbstractRecordLayer;
-import com.revolsys.record.schema.RecordDefinition;
-
 import com.revolsys.swing.map.layer.record.style.StyleCompatibility;
 import com.revolsys.swing.map.layer.record.style.StyleFieldReference;
 
@@ -29,9 +41,93 @@ import com.revolsys.swing.map.layer.record.style.StyleFieldReference;
  * Shown when a style references fields the target layer lacks. Leaving a field unmapped is
  * allowed -- the sub-styles using it simply will not match anything, and the caller warns
  * about that rather than letting it fail silently.
+ * <p>
+ * Laid out as a three-column grid (style field, where the style uses it, layer field to use
+ * instead) with headings, under a short explanation. The grid takes any extra room when the
+ * dialog is resized, and the middle column wraps.
  */
 public final class FieldMappingDialog {
+  /**
+   * The grid of fields. Follows the viewport's width, so the "Used in" column wraps instead
+   * of scrolling sideways, and fills its height, so the rows stay at the top.
+   */
+  private static class GridPanel extends JPanel implements Scrollable {
+    private static final long serialVersionUID = 1L;
+
+    private GridPanel() {
+      super(new GridBagLayout());
+      setOpaque(true);
+      setBackground(UIManager.getColor("Table.background"));
+    }
+
+    @Override
+    public Dimension getPreferredScrollableViewportSize() {
+      return getPreferredSize();
+    }
+
+    @Override
+    public int getScrollableBlockIncrement(final Rectangle visibleRect, final int orientation,
+      final int direction) {
+      return orientation == SwingConstants.VERTICAL ? visibleRect.height - 20
+        : visibleRect.width - 20;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportHeight() {
+      return getParent() != null && getParent().getHeight() > getPreferredSize().height;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+      return true;
+    }
+
+    @Override
+    public int getScrollableUnitIncrement(final Rectangle visibleRect, final int orientation,
+      final int direction) {
+      return 16;
+    }
+  }
+
+  /** Space between the columns, and above and below each row. */
+  private static final int GUTTER = 12;
+
+  private static final int ROW_SPACING = 6;
+
   private static final String UNMAPPED = "<leave unmapped>";
+
+  private static void addCell(final JPanel grid, final JComponent component, final int column,
+    final int row, final double weightX, final int fill, final Insets insets) {
+    final GridBagConstraints constraints = new GridBagConstraints();
+    constraints.gridx = column;
+    constraints.gridy = row;
+    constraints.weightx = weightX;
+    constraints.fill = fill;
+    constraints.anchor = GridBagConstraints.FIRST_LINE_START;
+    constraints.insets = insets;
+    grid.add(component, constraints);
+  }
+
+  /** Column headings, each underlined, with the same gutters as the rows below. */
+  private static void addHeadings(final JPanel grid) {
+    final String[] titles = {
+      "Style field", "Used in the style", "Use this layer field instead"
+    };
+    Color rule = UIManager.getColor("Separator.foreground");
+    if (rule == null) {
+      rule = Color.GRAY;
+    }
+    for (int column = 0; column < titles.length; column++) {
+      final JLabel heading = new JLabel(titles[column]);
+      heading.setFont(SwingUtil.FONT.deriveFont(Font.BOLD));
+      heading.setBorder(
+        BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, rule),
+          BorderFactory.createEmptyBorder(0, 0, 4, 0)));
+      final int right = column == titles.length - 1 ? GUTTER : 0;
+      addCell(grid, heading, column, 0, column == 1 ? 1 : 0, GridBagConstraints.HORIZONTAL,
+        new Insets(GUTTER / 2, GUTTER, ROW_SPACING, right));
+    }
+  }
 
   /**
    * Guesses a sensible default: an exact match first, then the candidate sharing the most
@@ -62,6 +158,60 @@ public final class FieldMappingDialog {
     return best;
   }
 
+  private static String html(final String text) {
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+  }
+
+  /** What this dialog is for and what each choice does, plus any geometry warning. */
+  private static JLabel newExplanation(final AbstractRecordLayer layer, final String styleName,
+    final StyleCompatibility compatibility) {
+    final int missingCount = compatibility.getMissingFields().size();
+    final StringBuilder text = new StringBuilder("<html><body style='width: 600px'>");
+    text.append("<p>The saved style <b>")
+      .append(html(styleName))
+      .append("</b> uses ")
+      .append(missingCount == 1 ? "a field" : missingCount + " fields")
+      .append(" that the layer <b>")
+      .append(html(layer.getName()))
+      .append("</b> doesn't have. Its labels and filters read those fields to decide what to")
+      .append(" draw and what text to show.</p>")
+      .append("<p style='margin-top: 6px'>For each field below, choose the field on this layer")
+      .append(" that holds the same information, and the style will use it instead. The")
+      .append(" most likely match has been chosen where one could be found.</p>")
+      .append("<p style='margin-top: 6px'>Choose <i>")
+      .append(html(UNMAPPED))
+      .append("</i> if the layer has nothing equivalent: filters on that field won't match")
+      .append(" any records, and labels won't show its value. The saved style itself is not")
+      .append(" changed; the new fields only apply to this layer.</p>");
+    if (compatibility.isGeometryTypeMismatch()) {
+      text.append("<p style='margin-top: 6px'><b>Geometry type differs.</b> This style was")
+        .append(" made for a ")
+        .append(html(compatibility.getStyleGeometryType()))
+        .append(" layer, and this layer is ")
+        .append(html(compatibility.getLayerGeometryType()))
+        .append(", so some symbols may not draw as intended.</p>");
+    }
+    text.append("</body></html>");
+    final JLabel label = new JLabel(text.toString());
+    label.setBorder(BorderFactory.createEmptyBorder(0, 0, 10, 0));
+    return label;
+  }
+
+  /** Read-only text for the "Used in" column that wraps to the column's width. */
+  private static JTextArea newWrappingText(final String text) {
+    final JTextArea area = new JTextArea(text);
+    area.setEditable(false);
+    area.setFocusable(false);
+    area.setOpaque(false);
+    area.setLineWrap(true);
+    area.setWrapStyleWord(true);
+    area.setFont(SwingUtil.FONT);
+    area.setBorder(null);
+    // Small enough that the column can shrink; the grid gives it the spare width.
+    area.setColumns(12);
+    return area;
+  }
+
   /**
    * Asks the user to map each missing field.
    *
@@ -78,20 +228,16 @@ public final class FieldMappingDialog {
       candidates.remove(recordDefinition.getGeometryFieldName());
     }
 
-    final ValueField panel = new ValueField(new VerticalLayout(5), "fieldMapping", null);
-    panel.setTitle("Map Fields for " + styleName);
+    final ValueField panel = new ValueField(new BorderLayout(), "fieldMapping", null);
+    panel.setTitle("Map Fields - " + styleName + " onto " + layer.getName());
+    panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 4, 10));
+    panel.add(newExplanation(layer, styleName, compatibility), BorderLayout.NORTH);
 
-    if (compatibility.isGeometryTypeMismatch()) {
-      panel.add(new JLabel("<html><p><b>Geometry type differs.</b> This style was made for a "
-        + compatibility.getStyleGeometryType() + " layer; '" + layer.getName() + "' is "
-        + compatibility.getLayerGeometryType()
-        + ".</p><p>Some symbols may not draw as intended.</p></html>"));
-    }
-
-    final BasePanel fieldsPanel = new BasePanel();
-    Borders.titled(fieldsPanel, "Fields this style needs that '" + layer.getName() + "' lacks");
+    final GridPanel grid = new GridPanel();
+    addHeadings(grid);
 
     final Map<String, ComboBox<String>> fields = new LinkedHashMap<>();
+    int row = 1;
     for (final String missingField : compatibility.getMissingFields()) {
       final List<String> options = new ArrayList<>();
       options.add(UNMAPPED);
@@ -101,19 +247,55 @@ public final class FieldMappingDialog {
         name -> UNMAPPED.equals(name) ? UNMAPPED : layer.getFieldTitle((String)name));
       final String guess = guess(missingField, candidates);
       comboBox.setSelectedItem(guess == null ? UNMAPPED : guess);
+      comboBox.setToolTipText("The field on '" + layer.getName() + "' to use in place of "
+        + missingField);
 
-      fieldsPanel.add(new JLabel(missingField));
-      fieldsPanel.add(new JLabel(usageOf(missingField, references)));
-      fieldsPanel.add(comboBox);
+      final JLabel fieldLabel = new JLabel(missingField);
+      fieldLabel.setFont(SwingUtil.FONT.deriveFont(Font.BOLD));
+      // Line the label and the usage text up with the text inside the combo box.
+      final int textTop = Math.max(0,
+        (comboBox.getPreferredSize().height - fieldLabel.getPreferredSize().height) / 2);
+      fieldLabel.setBorder(BorderFactory.createEmptyBorder(textTop, 0, 0, 0));
+      final JTextArea usage = newWrappingText(usageOf(missingField, references));
+      usage.setBorder(BorderFactory.createEmptyBorder(textTop, 0, 0, 0));
+
+      final Insets cellInsets = new Insets(ROW_SPACING, GUTTER, ROW_SPACING, 0);
+      addCell(grid, fieldLabel, 0, row, 0, GridBagConstraints.NONE, cellInsets);
+      addCell(grid, usage, 1, row, 1, GridBagConstraints.HORIZONTAL, cellInsets);
+      addCell(grid, comboBox, 2, row, 0, GridBagConstraints.HORIZONTAL,
+        new Insets(ROW_SPACING, GUTTER, ROW_SPACING, GUTTER));
       fields.put(missingField, comboBox);
+      row++;
     }
-    GroupLayouts.makeColumns(fieldsPanel, 3, false);
+    // Takes up any spare height, keeping the rows at the top when the dialog is enlarged.
+    final GridBagConstraints filler = new GridBagConstraints();
+    filler.gridy = row;
+    filler.gridwidth = 3;
+    filler.weighty = 1;
+    filler.fill = GridBagConstraints.BOTH;
+    final JPanel fillerPanel = new JPanel();
+    fillerPanel.setOpaque(false);
+    grid.add(fillerPanel, filler);
 
-    final JScrollPane scrollPane = new JScrollPane(fieldsPanel);
-    scrollPane.setPreferredSize(new Dimension(680, Math.min(400, 60 + fields.size() * 34)));
-    final BasePanel centre = new BasePanel(new BorderLayout());
-    centre.add(scrollPane, BorderLayout.CENTER);
-    panel.add(centre);
+    final JScrollPane scrollPane = new JScrollPane(grid);
+    scrollPane.getVerticalScrollBar().setUnitIncrement(16);
+    final int gridHeight = grid.getPreferredSize().height + 4;
+    scrollPane.setPreferredSize(new Dimension(760, Math.max(140, Math.min(420, gridHeight))));
+    // The wrapped "Used in" text can only work out its height once it knows its width, so
+    // lay the grid out again whenever the width changes.
+    scrollPane.getViewport().addComponentListener(new ComponentAdapter() {
+      private int width = -1;
+
+      @Override
+      public void componentResized(final ComponentEvent event) {
+        final int newWidth = event.getComponent().getWidth();
+        if (newWidth != this.width) {
+          this.width = newWidth;
+          grid.revalidate();
+        }
+      }
+    });
+    panel.add(scrollPane, BorderLayout.CENTER);
 
     panel.showDialog();
     if (!panel.isSaved()) {
@@ -130,15 +312,22 @@ public final class FieldMappingDialog {
     return mapping;
   }
 
-  /** Where in the style the field is used, for the middle column. */
+  /**
+   * Every place in the style the field is used, one per line, e.g. "Filter in Roads &gt;
+   * Highways".
+   */
   private static String usageOf(final String fieldName,
     final List<StyleFieldReference> references) {
+    final Set<String> usages = new LinkedHashSet<>();
     for (final StyleFieldReference reference : references) {
       if (reference.getFieldName().equalsIgnoreCase(fieldName)) {
-        return reference.getKind().getLabel() + " in " + reference.getRendererPath();
+        final String kind = reference.getKind().getLabel();
+        final String capitalized = kind.isEmpty() ? kind
+          : Character.toUpperCase(kind.charAt(0)) + kind.substring(1);
+        usages.add(capitalized + " in " + reference.getRendererPath());
       }
     }
-    return "";
+    return String.join("\n", usages);
   }
 
   private FieldMappingDialog() {

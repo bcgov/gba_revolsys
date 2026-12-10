@@ -11,8 +11,8 @@ import com.revolsys.util.Property;
 /** Whether a saved style can be applied to a layer as-is, and what is missing if not. */
 public class StyleCompatibility {
 
-  /** Point-ish, line-ish or polygon-ish. Null when unknown. */
-  private static String geometryFamily(final String geometryType) {
+  /** Point-ish, line-ish or polygon-ish: "point", "line" or "polygon". Null when unknown. */
+  public static String geometryFamily(final String geometryType) {
     if (!Property.hasValue(geometryType)) {
       return null;
     }
