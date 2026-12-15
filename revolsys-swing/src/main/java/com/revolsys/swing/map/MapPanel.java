@@ -1346,7 +1346,8 @@ public class MapPanel extends JPanel implements GeometryFactoryProxy, PropertyCh
 
       // find the closest break in between the units
       // doing it this way ensures no rounding issues when you zoom in one
-      // and zoom out one you end up at the same scale
+      // and zoom out one you end up at the same scale (except at the min/max
+      // zoom levels)
       final double level = Math
         .round(Math.log(oldUnitsPerPixel) / Math.log(2) * WHEEL_NOTCHES_PER_DOUBLING);
       double newUnitsPerPixel = Math.pow(2, (level + wheelNotches) / WHEEL_NOTCHES_PER_DOUBLING);
@@ -1414,7 +1415,7 @@ public class MapPanel extends JPanel implements GeometryFactoryProxy, PropertyCh
     }
   }
 
-  public void zoomToUnitsPerPixel(final Point mapPoint, final double newUnitsPerPixel) {
+  private void zoomToUnitsPerPixel(final Point mapPoint, final double newUnitsPerPixel) {
     final Viewport2D viewport = getViewport();
     final BoundingBox boundingBox = getBoundingBox();
     final double width = boundingBox.getWidth();
@@ -1426,14 +1427,14 @@ public class MapPanel extends JPanel implements GeometryFactoryProxy, PropertyCh
     final double x = mapPoint.getX();
     final double x1 = boundingBox.getMinX();
     final double deltaX = x - x1;
-    final double percentX = deltaX / width;
+    final double percentX = width > 0 ? deltaX / width : 0.5;
     final double newDeltaX = newWidth * percentX;
     final double newX1 = x - newDeltaX;
 
     final double y = mapPoint.getY();
     final double y1 = boundingBox.getMinY();
     final double deltaY = y - y1;
-    final double percentY = deltaY / height;
+    final double percentY = height > 0 ? deltaY / height : 0.5;
     final double newDeltaY = newHeight * percentY;
     final double newY1 = y - newDeltaY;
 

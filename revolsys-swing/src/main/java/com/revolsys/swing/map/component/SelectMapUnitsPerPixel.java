@@ -157,7 +157,9 @@ public class SelectMapUnitsPerPixel extends JComboBox<Double>
           final ComboBoxModel<Double> model = newModel(unitsPerPixelList);
           setModel(model);
           final double unitsPerPixel = this.viewport.getUnitsPerPixel();
-          setSelectedItem(unitsPerPixel);
+          if (unitsPerPixel > 0 && Double.isFinite(unitsPerPixel)) {
+            setSelectedItem(unitsPerPixel);
+          }
         }
       });
     }
