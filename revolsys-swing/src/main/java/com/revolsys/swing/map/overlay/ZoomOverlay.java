@@ -207,12 +207,10 @@ public class ZoomOverlay extends AbstractOverlay {
           numSteps = -numSteps;
         }
 
-        final int x = event.getX();
-        final int y = event.getY();
         final Viewport2D viewport = getViewport();
-        final Point mapPoint = viewport.toModelPoint(x, y);
+        final Point mapPoint = viewport.toModelPoint(event.getX(), event.getY());
         final MapPanel map = getMap();
-        map.zoom(mapPoint, numSteps);
+        map.zoomSmooth(mapPoint, numSteps);
         event.consume();
       }
     }

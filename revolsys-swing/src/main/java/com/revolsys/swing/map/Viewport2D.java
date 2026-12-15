@@ -227,8 +227,18 @@ public abstract class Viewport2D implements GeometryFactoryProxy, PropertyChange
     return this.hotspotMapUnits;
   }
 
+  /** Largest units per pixel allowed (most zoomed out). */
+  public double getMaxUnitsPerPixel() {
+    return this.maxUnitsPerPixel;
+  }
+
   public double getMetresPerPixel() {
     return this.metresPerPixel;
+  }
+
+  /** Smallest units per pixel allowed (most zoomed in). */
+  public double getMinUnitsPerPixel() {
+    return this.minUnitsPerPixel;
   }
 
   public double getModelHeight() {
@@ -512,13 +522,21 @@ public abstract class Viewport2D implements GeometryFactoryProxy, PropertyChange
           unitsPerPixel = width / viewWidthPixels;
           if (!this.unitsPerPixelList.isEmpty() && viewHeightPixels > 0) {
             final double magnitudePower = Doubles.makePreciseFloor(1, Math.log10(unitsPerPixel));
-            double newUnitsPerPixel;
+            Double newUnitsPerPixel = null;
             if (Math.abs(unitsPerPixel - this.unitsPerPixel) < 1e-8) {
               newUnitsPerPixel = unitsPerPixel;
             } else if (geometryFactory.isProjected() && magnitudePower < 0
               || geometryFactory.isGeographic() && magnitudePower < -5) {
-              newUnitsPerPixel = getClosestUnitsPerPixel(unitsPerPixel);
-            } else {
+              // when zoomed in if we are close to a 'defined' scale we want to
+              // use that scale
+              final double closest = getClosestUnitsPerPixel(unitsPerPixel);
+              if (Math.abs(1 - unitsPerPixel / closest) < 0.025) {
+                newUnitsPerPixel = closest; // already near a level: snap
+              }
+            }
+            if (newUnitsPerPixel == null) {
+              // now set to pick a new resolution by rounding to 2 significant
+              // digits
               final double resolution = Math.pow(10, magnitudePower - 1);
               final double scaleFactor = 1 / resolution;
               newUnitsPerPixel = Doubles.makePreciseCeil(scaleFactor, unitsPerPixel);
@@ -540,30 +558,6 @@ public abstract class Viewport2D implements GeometryFactoryProxy, PropertyChange
               final double maxY = minY + viewHeightPixels * unitsPerPixel;
               newBoundingBox = geometryFactory.newBoundingBox(minX, minY, maxX, maxY);
             }
-
-            // if (this.zoomByUnitsPerPixel) {
-            // System.out.println(unitsPerPixel + "\t" + resolution + "\t" +
-            // newUnitPerPixel);
-            // unitsPerPixel = getClosestUnitsPerPixel(unitsPerPixel);
-            // final double centreX = Math.floor(newBoundingBox.getCentreX() /
-            // unitsPerPixel)
-            // * unitsPerPixel;
-            // final double centreY = Math.floor(newBoundingBox.getCentreY() /
-            // unitsPerPixel)
-            // * unitsPerPixel;
-            // final double minX = centreX - Math.floor(viewWidthPixels / 2) *
-            // unitsPerPixel;
-            // final double minY = centreY - Math.floor(viewHeightPixels / 2) *
-            // unitsPerPixel;
-            // final double maxX = minX + viewWidthPixels * unitsPerPixel;
-            // final double maxY = minY + viewHeightPixels * unitsPerPixel;
-            // newBoundingBox = geometryFactory.newBoundingBox(minX, minY, maxX,
-            // maxY);
-            // } else if (unitsPerPixel < this.minUnitsPerPixel) {
-            // unitsPerPixel = this.minUnitsPerPixel;
-            // } else if (unitsPerPixel > this.maxUnitsPerPixel) {
-            // unitsPerPixel = this.maxUnitsPerPixel;
-            // }
           }
         } else {
           unitsPerPixel = Double.NaN;
