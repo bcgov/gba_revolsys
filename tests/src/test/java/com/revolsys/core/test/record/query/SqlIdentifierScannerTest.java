@@ -134,6 +134,70 @@ public class SqlIdentifierScannerTest {
       tokenText("TRANSPORT_LINE_ID IN (SELECT ID FROM T WHERE T.FLAG = 'Y')"));
   }
 
+  private static List<String> fieldNames(final String sql) {
+    final List<String> names = new ArrayList<>();
+    for (final Token token : SqlIdentifierScanner.tokens(sql)) {
+      names.add(token.getFirstSegment());
+    }
+    return names;
+  }
+
+  @Test
+  public void quotedColumnsAreReportedUnquoted() {
+    Assert.assertEquals(Arrays.asList("TRACK_NAME"), fieldNames("\"TRACK_NAME\" = 'SkyTrain'"));
+    Assert.assertEquals(Arrays.asList("say \"hi\""), fieldNames("\"say \"\"hi\"\"\" = 1"));
+    Assert.assertEquals(Arrays.asList("GROUP"), fieldNames("\"GROUP\" = 'A'"));
+  }
+
+  @Test
+  public void aDotInsideQuotesIsPartOfTheName() {
+    final List<Token> tokens = SqlIdentifierScanner.tokens("\"A.B\" = 1");
+    Assert.assertEquals(1, tokens.size());
+    Assert.assertEquals("A.B", tokens.get(0).getFirstSegment());
+    Assert.assertNull(tokens.get(0).getRemainder());
+  }
+
+  @Test
+  public void aDotAfterAClosingQuoteContinuesThePath() {
+    final List<Token> tokens = SqlIdentifierScanner.tokens("\"T\".COL = 1 AND A.\"B\" = 2");
+    Assert.assertEquals(Arrays.asList("\"T\".COL", "A.\"B\""), tokenText("\"T\".COL = 1 AND A.\"B\" = 2"));
+    Assert.assertEquals("T", tokens.get(0).getFirstSegment());
+    Assert.assertEquals("COL", tokens.get(0).getRemainder());
+    Assert.assertEquals("\"B\"", tokens.get(1).getRemainder());
+  }
+
+  @Test
+  public void rewriteOfAQuotedColumnKeepsTheRemainder() {
+    Assert.assertEquals("NEW_ID.\"FULL_NAME\" = 'x'",
+      rewriteAll("\"OLD_ID\".\"FULL_NAME\" = 'x'", mapping("OLD_ID", "NEW_ID")));
+  }
+
+  @Test
+  public void speLMethodCallOnAColumnFindsTheColumn() {
+    Assert.assertEquals(Arrays.asList("NAME"), tokenText("NAME.startsWith('Hwy')"));
+    Assert.assertEquals(Arrays.asList("A.B"), tokenText("A.B.contains('x')"));
+    Assert.assertEquals("ROUTE.startsWith('Hwy')",
+      rewriteAll("NAME.startsWith('Hwy')", mapping("NAME", "ROUTE")));
+  }
+
+  @Test
+  public void speLVariablesAreNotColumns() {
+    Assert.assertEquals(Arrays.asList("CREATED_BY"),
+      tokenText("CREATED_BY == #systemProperties['user.name']"));
+    Assert.assertEquals(Arrays.asList("A", "B"),
+      tokenText("A = #map['x]y'] [ 'z' ] AND B = 1"));
+  }
+
+  @Test
+  public void renamingToAReservedWordQuotesIt() {
+    Assert.assertEquals("\"GROUP\" = 'A'", rewriteAll("STATUS = 'A'", mapping("STATUS", "GROUP")));
+    Assert.assertEquals("\"order\" = 'A'", rewriteAll("STATUS = 'A'", mapping("STATUS", "order")));
+    Assert.assertEquals("\"MY FIELD\" = 'A'",
+      rewriteAll("STATUS = 'A'", mapping("STATUS", "MY FIELD")));
+    Assert.assertEquals("STATUS_CODE = 'A'",
+      rewriteAll("STATUS = 'A'", mapping("STATUS", "STATUS_CODE")));
+  }
+
   @Test
   public void aWordAfterAsIsNeverRewritten() {
     // The AS rule must not leak backwards onto the column being cast.

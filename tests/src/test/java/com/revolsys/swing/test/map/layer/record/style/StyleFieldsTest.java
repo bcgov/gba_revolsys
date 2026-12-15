@@ -1,6 +1,8 @@
 package com.revolsys.swing.test.map.layer.record.style;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -122,6 +124,89 @@ public class StyleFieldsTest {
     Assert.assertTrue(filter.containsKey("IS_TRUCK"));
     Assert.assertFalse(filter.containsKey("TRUCK_ROUTE_IND"));
     Assert.assertEquals("valueFilter", filter.getString("j:type"));
+  }
+
+  private static JsonObject valueFilterStyle(final Object... keysAndValues) {
+    final JsonObject filter = JsonObject.hash().addValue("j:type", "valueFilter");
+    for (int i = 0; i < keysAndValues.length; i += 2) {
+      filter.addValue((String)keysAndValues[i], keysAndValues[i + 1]);
+    }
+    return JsonObject.hash()
+      .addValue("j:type", "geometryStyle")
+      .addValue("name", "Roads")
+      .addValue("filter", filter);
+  }
+
+  @Test
+  public void aValueFilterFieldCalledTypeIsFoundAndRemapped() {
+    final JsonObject style = valueFilterStyle("type", "BRIDGE");
+    Assert.assertEquals(Set.of("type"), StyleFields.requiredFieldNames(style));
+
+    final MapEx filter = StyleFields.remap(style, mapping("type", "STRUCTURE_TYPE"))
+      .getValue("filter");
+    Assert.assertEquals("BRIDGE", filter.getString("STRUCTURE_TYPE"));
+    Assert.assertEquals("valueFilter", filter.getString("j:type"));
+  }
+
+  @Test
+  public void quotedSqlColumnsAreReportedUnquoted() {
+    final JsonObject style = JsonObject.hash()
+      .addValue("j:type", "geometryStyle")
+      .addValue("name", "Sky Train")
+      .addValue("filter", JsonObject.hash()
+        .addValue("j:type", "sqlFilter")
+        .addValue("query", "\"TRACK_NAME\" = 'SkyTrain'"));
+    Assert.assertEquals(Set.of("TRACK_NAME"), StyleFields.requiredFieldNames(style));
+  }
+
+  @Test
+  public void valueFilterConflictsAreReported() {
+    final JsonObject style = valueFilterStyle("ROAD_NAME_FULL", "A", "ROAD_NAME_ALIAS", "B");
+
+    // Two missing fields mapped to one layer field.
+    Assert.assertEquals(1, StyleFields
+      .valueFilterConflicts(style,
+        mapping("ROAD_NAME_FULL", "ROAD_NAME", "ROAD_NAME_ALIAS", "ROAD_NAME"))
+      .size());
+    // A field mapped onto one the filter already tests.
+    Assert.assertEquals(1, StyleFields
+      .valueFilterConflicts(style, mapping("ROAD_NAME_FULL", "ROAD_NAME_ALIAS"))
+      .size());
+    Assert.assertTrue(StyleFields
+      .valueFilterConflicts(style,
+        mapping("ROAD_NAME_FULL", "ROAD_NAME", "ROAD_NAME_ALIAS", "ALIAS"))
+      .isEmpty());
+  }
+
+  @Test
+  public void aConflictingValueFilterKeepsEveryCondition() {
+    final JsonObject style = valueFilterStyle("ROAD_NAME_FULL", "A", "ROAD_NAME_ALIAS", "B");
+    final MapEx filter = StyleFields
+      .remap(style, mapping("ROAD_NAME_FULL", "ROAD_NAME", "ROAD_NAME_ALIAS", "ROAD_NAME"))
+      .getValue("filter");
+    Assert.assertEquals("A", filter.getString("ROAD_NAME_FULL"));
+    Assert.assertEquals("B", filter.getString("ROAD_NAME_ALIAS"));
+  }
+
+  @Test
+  public void remapSharesNothingWithTheSource() {
+    final JsonObject style = JsonObject.hash()
+      .addValue("j:type", "multipleStyle")
+      .addValue("name", "Roads")
+      .addValue("styles", new ArrayList<>(List.of(JsonObject.hash()
+        .addValue("j:type", "geometryStyle")
+        .addValue("name", "Dashed")
+        .addValue("lineDashArray", new ArrayList<>(List.of(4, 2))))));
+
+    for (final Map<String, String> mapping : List.of(mapping(), mapping("A", "B"))) {
+      final JsonObject copy = StyleFields.remap(style, mapping);
+      final List<MapEx> children = copy.getValue("styles");
+      Assert.assertNotSame(style.getValue("styles"), children);
+      final List<Object> dashes = children.get(0).getValue("lineDashArray");
+      dashes.add(9);
+      final List<MapEx> originalChildren = style.getValue("styles");
+      Assert.assertEquals(List.of(4, 2), originalChildren.get(0).getValue("lineDashArray"));
+    }
   }
 
   @Test

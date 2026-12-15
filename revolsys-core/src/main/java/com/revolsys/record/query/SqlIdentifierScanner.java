@@ -33,22 +33,28 @@ import java.util.Set;
  */
 public final class SqlIdentifierScanner {
 
-  /** A word in the query that may be a column reference. */
+  /**
+   * A column reference in the query: a path of one or more '.'-separated segments, each
+   * either a plain identifier or a double-quoted one.
+   */
   public static final class Token {
     private final int startIndex;
 
     private final int endIndex;
 
+    private final int firstSegmentEndIndex;
+
     private final String text;
 
     private final String firstSegment;
 
-    Token(final int startIndex, final int endIndex, final String text) {
+    Token(final String sql, final int startIndex, final int firstSegmentEndIndex,
+      final int endIndex) {
       this.startIndex = startIndex;
+      this.firstSegmentEndIndex = firstSegmentEndIndex;
       this.endIndex = endIndex;
-      this.text = text;
-      final int dotIndex = text.indexOf('.');
-      this.firstSegment = dotIndex == -1 ? text : text.substring(0, dotIndex);
+      this.text = sql.substring(startIndex, endIndex);
+      this.firstSegment = unquote(sql.substring(startIndex, firstSegmentEndIndex));
     }
 
     public int getEndIndex() {
@@ -56,23 +62,29 @@ public final class SqlIdentifierScanner {
     }
 
     /**
-     * The part before the first '.'. Only this has to exist on the layer -- the rest is
-     * navigation through a foreign key or code table.
+     * The field name: the first segment, with any quotes removed. Only this has to exist on
+     * the layer -- the rest is navigation through a foreign key or code table.
      */
     public String getFirstSegment() {
       return this.firstSegment;
     }
 
-    /** The remainder after the first '.', or null when there is none. */
+    /** The end of the first segment, as written (including any closing quote). */
+    public int getFirstSegmentEndIndex() {
+      return this.firstSegmentEndIndex;
+    }
+
+    /** The text after the first segment's '.', as written, or null when there is none. */
     public String getRemainder() {
-      final int dotIndex = this.text.indexOf('.');
-      return dotIndex == -1 ? null : this.text.substring(dotIndex + 1);
+      final int remainderStart = this.firstSegmentEndIndex - this.startIndex + 1;
+      return remainderStart > this.text.length() ? null : this.text.substring(remainderStart);
     }
 
     public int getStartIndex() {
       return this.startIndex;
     }
 
+    /** The whole reference exactly as written in the query, quotes included. */
     public String getText() {
       return this.text;
     }
@@ -99,6 +111,79 @@ public final class SqlIdentifierScanner {
       "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER", "LOCALTIME", "LOCALTIMESTAMP",
       "SYSDATE", "SYSTIMESTAMP"));
 
+  /**
+   * Words a new column name is quoted for when written into a query. Unlike
+   * {@link #KEYWORDS} this errs towards inclusion: quoting a name that did not need it is
+   * harmless, whereas an unquoted reserved word makes the query unparseable.
+   */
+  private static final Set<String> RESERVED_WORDS = new HashSet<>(KEYWORDS);
+  static {
+    RESERVED_WORDS.addAll(Arrays.asList("ALTER", "ARRAY", "CHECK", "COLUMN", "CONSTRAINT",
+      "CREATE", "DEFAULT", "DELETE", "DROP", "ELSIF", "FETCH", "FOR", "FOREIGN", "GRANT",
+      "IF", "INSERT", "INTERVAL", "INTO", "KEY", "LATERAL", "LIMIT", "NATURAL", "OF", "OFFSET",
+      "ONLY", "OVER", "PARTITION", "PRIMARY", "REFERENCES", "RETURNING", "REVOKE", "ROW",
+      "ROWS", "SET", "TABLE", "TO", "TOP", "UNIQUE", "UPDATE", "USING", "VALUES", "WINDOW",
+      "WITH"));
+  }
+
+  /** The index just past the quoted identifier starting at <code>i</code> (a '"'). */
+  private static int endOfQuoted(final String sql, int i) {
+    final int length = sql.length();
+    i++;
+    while (i < length) {
+      if (sql.charAt(i) == '"') {
+        if (i + 1 < length && sql.charAt(i + 1) == '"') {
+          i += 2; // escaped quote
+        } else {
+          return i + 1;
+        }
+      } else {
+        i++;
+      }
+    }
+    return length;
+  }
+
+  /** The index just past the path segment (plain or quoted) starting at <code>i</code>. */
+  private static int endOfSegment(final String sql, int i) {
+    if (sql.charAt(i) == '"') {
+      return endOfQuoted(sql, i);
+    }
+    final int length = sql.length();
+    while (i < length && isIdentifierPart(sql.charAt(i))) {
+      i++;
+    }
+    return i;
+  }
+
+  /** The index just past the [...] index expression starting at <code>i</code> (a '['). */
+  private static int endOfIndex(final String sql, int i) {
+    final int length = sql.length();
+    int depth = 0;
+    while (i < length) {
+      final char c = sql.charAt(i);
+      if (c == '\'' || c == '"') {
+        // Skip a literal so a ']' inside it does not end the index.
+        i++;
+        while (i < length && sql.charAt(i) != c) {
+          i++;
+        }
+        i++;
+      } else {
+        i++;
+        if (c == '[') {
+          depth++;
+        } else if (c == ']') {
+          depth--;
+          if (depth == 0) {
+            return i;
+          }
+        }
+      }
+    }
+    return length;
+  }
+
   private static boolean isIdentifierPart(final char c) {
     return Character.isLetterOrDigit(c) || c == '_' || c == '$' || c == '#';
   }
@@ -123,7 +208,8 @@ public final class SqlIdentifierScanner {
 
   /**
    * Rewrites the column references named in <code>renames</code> (old name to new name,
-   * matched case-insensitively on the first segment). Everything the scanner did not emit
+   * matched case-insensitively on the unquoted first segment). A new name that is a reserved
+   * word or not a plain identifier is written quoted. Everything the scanner did not emit
    * as a token -- whitespace, string literals, comments, template variables, functions,
    * keywords -- is copied through byte for byte.
    * <p>
@@ -142,37 +228,55 @@ public final class SqlIdentifierScanner {
       if (newName == null) {
         continue;
       }
+      // Replace only the first segment; any remainder is copied through as written.
       result.append(sql, copiedTo, token.getStartIndex());
       result.append(quoteIfNeeded(newName));
-      final String remainder = token.getRemainder();
-      if (remainder != null) {
-        result.append('.').append(remainder);
-      }
-      copiedTo = token.getEndIndex();
+      copiedTo = token.getFirstSegmentEndIndex();
     }
     result.append(sql, copiedTo, sql.length());
     return result.toString();
   }
 
-  private static String quoteIfNeeded(final String name) {
+  /**
+   * The name as it must be written in a query: quoted when it is a reserved word or holds
+   * characters an unquoted identifier cannot.
+   */
+  static String quoteIfNeeded(final String name) {
     if (name.isEmpty()) {
       return name;
     }
-    if (!isIdentifierStart(name.charAt(0))) {
-      return '"' + name + '"';
+    boolean quote = !isIdentifierStart(name.charAt(0))
+      || RESERVED_WORDS.contains(name.toUpperCase());
+    for (int i = 1; !quote && i < name.length(); i++) {
+      quote = !isIdentifierPart(name.charAt(i));
     }
-    for (int i = 1; i < name.length(); i++) {
-      if (!isIdentifierPart(name.charAt(i))) {
-        return '"' + name + '"';
-      }
+    return quote ? '"' + name.replace("\"", "\"\"") + '"' : name;
+  }
+
+  private static int skipWhitespace(final String sql, int i) {
+    while (i < sql.length() && Character.isWhitespace(sql.charAt(i))) {
+      i++;
     }
-    return name;
+    return i;
+  }
+
+  /** The identifier without its surrounding double quotes, with "" unescaped. */
+  private static String unquote(final String identifier) {
+    if (identifier.isEmpty() || identifier.charAt(0) != '"') {
+      return identifier;
+    }
+    final int end = identifier.length() > 1 && identifier.endsWith("\"")
+      ? identifier.length() - 1
+      : identifier.length();
+    return identifier.substring(1, end).replace("\"\"", "\"");
   }
 
   /**
    * The words in the query that may be column references. String literals, numbers,
-   * comments, <code>{...}</code> template variables, function names, SQL keywords and the
-   * word after an <code>AS</code> are all skipped.
+   * comments, <code>{...}</code> template variables, SpEL <code>#variables[...]</code>,
+   * function names, unquoted SQL keywords and the word after an <code>AS</code> are all
+   * skipped. For <code>PATH.method(...)</code> the path is the reference and the method is
+   * dropped.
    */
   public static List<Token> tokens(final String sql) {
     final List<Token> tokens = new ArrayList<>();
@@ -223,49 +327,56 @@ public final class SqlIdentifierScanner {
         }
         i = Math.min(i + 2, length);
 
-      } else if (c == '"') {
-        // Quoted identifier. Keep the quotes so the rewrite stays faithful.
-        final int start = i;
+      } else if (c == '#') {
+        // A SpEL variable in a legacy queryFilter, e.g. #systemProperties['user.name'].
+        // Neither the variable nor its index is a column.
         i++;
-        while (i < length && sql.charAt(i) != '"') {
+        while (i < length && isIdentifierPart(sql.charAt(i))) {
           i++;
         }
-        if (i < length) {
-          i++;
+        int next = skipWhitespace(sql, i);
+        while (next < length && sql.charAt(next) == '[') {
+          i = endOfIndex(sql, next);
+          next = skipWhitespace(sql, i);
         }
-        tokens.add(new Token(start, i, sql.substring(start, i)));
 
       } else if (Character.isDigit(c)) {
         while (i < length && (Character.isLetterOrDigit(sql.charAt(i)) || sql.charAt(i) == '.')) {
           i++;
         }
 
-      } else if (isIdentifierStart(c)) {
+      } else if (c == '"' || isIdentifierStart(c)) {
+        // A path of plain or "quoted" segments: A.B.C, "A"."B" and "T".COL are each one
+        // reference, whose first segment is the field.
         final int start = i;
-        while (i < length && isIdentifierPart(sql.charAt(i))) {
-          i++;
+        final List<Integer> segmentEnds = new ArrayList<>();
+        i = endOfSegment(sql, i);
+        segmentEnds.add(i);
+        while (i + 1 < length && sql.charAt(i) == '.'
+          && (sql.charAt(i + 1) == '"' || isIdentifierStart(sql.charAt(i + 1)))) {
+          i = endOfSegment(sql, i + 1);
+          segmentEnds.add(i);
         }
-        // Dotted paths are one token: A.B.C has first segment A.
-        while (i < length && sql.charAt(i) == '.' && i + 1 < length
-          && isIdentifierStart(sql.charAt(i + 1))) {
-          i++;
-          while (i < length && isIdentifierPart(sql.charAt(i))) {
-            i++;
+        final int firstSegmentEnd = segmentEnds.get(0);
+        final boolean quoted = c == '"';
+
+        final int next = skipWhitespace(sql, i);
+        final boolean isCall = next < length && sql.charAt(next) == '(';
+
+        if (isCall) {
+          // A plain FUNCTION( is not a column. PATH.method( -- the SpEL NAME.startsWith('x')
+          // a legacy queryFilter can hold -- is a column with a method called on it.
+          if (segmentEnds.size() > 1) {
+            final int pathEnd = segmentEnds.get(segmentEnds.size() - 2);
+            tokens.add(new Token(sql, start, firstSegmentEnd, pathEnd));
           }
-        }
-        final String text = sql.substring(start, i);
-        final String upper = text.toUpperCase();
-
-        int next = i;
-        while (next < length && Character.isWhitespace(sql.charAt(next))) {
-          next++;
-        }
-        final boolean isFunction = next < length && sql.charAt(next) == '(';
-
-        // What follows AS is a type name (CAST(X AS VARCHAR)) or an alias, never a column.
-        // Cheaper and safer than listing every SQL type name as a keyword.
-        if (!isFunction && !KEYWORDS.contains(upper) && !isAfterAs(sql, start)) {
-          tokens.add(new Token(start, i, text));
+        } else if (!quoted && segmentEnds.size() == 1
+          && KEYWORDS.contains(sql.substring(start, i).toUpperCase())) {
+          // A reserved word; written quoted it would be a column.
+        } else if (!isAfterAs(sql, start)) {
+          // What follows AS is a type name (CAST(X AS VARCHAR)) or an alias, never a column.
+          // Cheaper and safer than listing every SQL type name as a keyword.
+          tokens.add(new Token(sql, start, firstSegmentEnd, i));
         }
 
       } else {

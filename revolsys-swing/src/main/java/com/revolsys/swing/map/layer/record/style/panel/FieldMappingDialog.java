@@ -11,6 +11,7 @@ import java.awt.Rectangle;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -20,6 +21,7 @@ import java.util.Set;
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
@@ -27,13 +29,18 @@ import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.UIManager;
 
+import org.jeometry.common.awt.WebColors;
+
+import com.revolsys.collection.map.MapEx;
 import com.revolsys.record.schema.RecordDefinition;
+import com.revolsys.swing.Dialogs;
 import com.revolsys.swing.SwingUtil;
 import com.revolsys.swing.component.ValueField;
 import com.revolsys.swing.field.ComboBox;
 import com.revolsys.swing.map.layer.record.AbstractRecordLayer;
 import com.revolsys.swing.map.layer.record.style.StyleCompatibility;
 import com.revolsys.swing.map.layer.record.style.StyleFieldReference;
+import com.revolsys.swing.map.layer.record.style.StyleFields;
 
 /**
  * Maps the fields a saved style needs onto fields the target layer actually has.
@@ -131,9 +138,12 @@ public final class FieldMappingDialog {
 
   /**
    * Guesses a sensible default: an exact match first, then the candidate sharing the most
-   * underscore-delimited words with the missing field.
+   * underscore-delimited words with the missing field. A field already guessed for another
+   * row is not guessed again, as two style fields rarely mean the same layer field and a
+   * value filter cannot test one field twice.
    */
-  private static String guess(final String missingField, final List<String> candidates) {
+  private static String guess(final String missingField, final List<String> candidates,
+    final Set<String> alreadyGuessed) {
     for (final String candidate : candidates) {
       if (candidate.equalsIgnoreCase(missingField)) {
         return candidate;
@@ -143,6 +153,9 @@ public final class FieldMappingDialog {
     String best = null;
     int bestScore = 0;
     for (final String candidate : candidates) {
+      if (alreadyGuessed.contains(candidate)) {
+        continue;
+      }
       final String upperCandidate = candidate.toUpperCase();
       int score = 0;
       for (final String word : missingWords) {
@@ -215,12 +228,16 @@ public final class FieldMappingDialog {
   /**
    * Asks the user to map each missing field.
    *
+   * The dialog will not close with a mapping that would give a value filter two conditions on
+   * the same field (see {@link StyleFields#valueFilterConflicts}).
+   *
+   * @param style the style being applied, as saved.
    * @return the old-to-new field mapping, or null if cancelled. An empty map means the
    *         user chose to leave everything unmapped.
    */
   public static Map<String, String> showDialog(final AbstractRecordLayer layer,
-    final String styleName, final StyleCompatibility compatibility,
-    final List<StyleFieldReference> references) {
+    final String styleName, final StyleCompatibility compatibility, final MapEx style) {
+    final List<StyleFieldReference> references = StyleFields.collect(style);
 
     final List<String> candidates = new ArrayList<>(layer.getFieldNames());
     final RecordDefinition recordDefinition = layer.getRecordDefinition();
@@ -237,6 +254,7 @@ public final class FieldMappingDialog {
     addHeadings(grid);
 
     final Map<String, ComboBox<String>> fields = new LinkedHashMap<>();
+    final Set<String> guessed = new HashSet<>();
     int row = 1;
     for (final String missingField : compatibility.getMissingFields()) {
       final List<String> options = new ArrayList<>();
@@ -245,7 +263,10 @@ public final class FieldMappingDialog {
 
       final ComboBox<String> comboBox = ComboBox.newComboBox("map_" + missingField, options,
         name -> UNMAPPED.equals(name) ? UNMAPPED : layer.getFieldTitle((String)name));
-      final String guess = guess(missingField, candidates);
+      final String guess = guess(missingField, candidates, guessed);
+      if (guess != null) {
+        guessed.add(guess);
+      }
       comboBox.setSelectedItem(guess == null ? UNMAPPED : guess);
       comboBox.setToolTipText("The field on '" + layer.getName() + "' to use in place of "
         + missingField);
@@ -297,11 +318,51 @@ public final class FieldMappingDialog {
     });
     panel.add(scrollPane, BorderLayout.CENTER);
 
-    panel.showDialog();
-    if (!panel.isSaved()) {
-      return null;
+    // Warns as soon as a choice would make a value filter test one field twice.
+    final JLabel conflictWarning = new JLabel();
+    conflictWarning.setForeground(WebColors.Red);
+    conflictWarning.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
+    panel.add(conflictWarning, BorderLayout.SOUTH);
+    final Runnable updateWarning = () -> {
+      final List<String> conflicts = StyleFields.valueFilterConflicts(style, getMapping(fields));
+      conflictWarning.setText(conflicts.isEmpty() ? "" : conflictMessage(conflicts, false));
+      conflictWarning.setVisible(!conflicts.isEmpty());
+    };
+    for (final ComboBox<String> comboBox : fields.values()) {
+      comboBox.addItemListener(event -> updateWarning.run());
     }
+    updateWarning.run();
 
+    while (true) {
+      panel.showDialog();
+      if (!panel.isSaved()) {
+        return null;
+      }
+      final Map<String, String> mapping = getMapping(fields);
+      final List<String> conflicts = StyleFields.valueFilterConflicts(style, mapping);
+      if (conflicts.isEmpty()) {
+        return mapping;
+      }
+      Dialogs.showMessageDialog(conflictMessage(conflicts, true), "Map Fields",
+        JOptionPane.WARNING_MESSAGE);
+    }
+  }
+
+  private static String conflictMessage(final List<String> conflicts, final boolean forDialog) {
+    final StringBuilder text = new StringBuilder("<html><body style='width: ")
+      .append(forDialog ? 400 : 600)
+      .append("px'><p><b>Two conditions would test the same field.</b> A filter can only test")
+      .append(" each field once, so one of them would be lost:</p><ul>");
+    for (final String conflict : conflicts) {
+      text.append("<li>").append(html(conflict)).append("</li>");
+    }
+    text.append("</ul><p>Map these fields to different layer fields, or leave one unmapped.")
+      .append("</p></body></html>");
+    return text.toString();
+  }
+
+  /** The chosen mapping, leaving out fields left unmapped. */
+  private static Map<String, String> getMapping(final Map<String, ComboBox<String>> fields) {
     final Map<String, String> mapping = new LinkedHashMap<>();
     for (final Map.Entry<String, ComboBox<String>> entry : fields.entrySet()) {
       final String selected = entry.getValue().getSelectedItem();

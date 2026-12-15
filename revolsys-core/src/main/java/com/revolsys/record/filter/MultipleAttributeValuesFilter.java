@@ -22,6 +22,27 @@ import com.revolsys.record.io.format.json.JsonObject;
 public class MultipleAttributeValuesFilter implements Predicate<MapEx>, MapSerializer {
   public static final String TYPE = "valueFilter";
 
+  /**
+   * True if <code>key</code> is the type discriminator of the filter definition
+   * <code>filter</code> rather than a field. Mirrors {@link MapObjectFactory#getType}: "j:type"
+   * always is, and "type" is only when there is no "j:type" -- otherwise it is a real field
+   * called <code>type</code>.
+   */
+  public static boolean isTypeKey(final Map<String, ?> filter, final String key) {
+    if (MapObjectFactory.TYPE.equals(key)) {
+      return true;
+    }
+    return "type".equals(key) && !filter.containsKey(MapObjectFactory.TYPE);
+  }
+
+  private static void removeTypeKey(final Map<String, Object> values) {
+    if (values.containsKey(MapObjectFactory.TYPE)) {
+      values.remove(MapObjectFactory.TYPE);
+    } else {
+      values.remove("type");
+    }
+  }
+
   /** The values to match. */
   private Map<String, ? extends Object> values = Collections.emptyMap();
 
@@ -41,8 +62,7 @@ public class MultipleAttributeValuesFilter implements Predicate<MapEx>, MapSeria
       // Leaving it in would make test() compare a non-existent "j:type" field on every
       // record and therefore match nothing.
       final Map<String, Object> fieldValues = new LinkedHashMap<>(values);
-      fieldValues.remove(MapObjectFactory.TYPE);
-      fieldValues.remove("type");
+      removeTypeKey(fieldValues);
       this.values = fieldValues;
     }
   }

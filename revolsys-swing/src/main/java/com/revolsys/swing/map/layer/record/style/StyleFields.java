@@ -2,6 +2,8 @@ package com.revolsys.swing.map.layer.record.style;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -12,6 +14,7 @@ import java.util.regex.Matcher;
 
 import com.revolsys.collection.map.MapEx;
 import com.revolsys.io.map.MapObjectFactory;
+import com.revolsys.record.filter.MultipleAttributeValuesFilter;
 import com.revolsys.record.io.format.json.JsonObject;
 import com.revolsys.record.query.SqlIdentifierScanner;
 import com.revolsys.swing.map.layer.record.renderer.AbstractRecordLayerRenderer;
@@ -91,7 +94,7 @@ public final class StyleFields {
         }
       } else if (TYPE_VALUE_FILTER.equals(filterType)) {
         for (final String key : filter.keySet()) {
-          if (!isTypeKey(key)) {
+          if (!MultipleAttributeValuesFilter.isTypeKey(filter, key)) {
             references.add(new StyleFieldReference(StyleFieldReference.Kind.FILTER_VALUE, key,
               firstSegment(key), path));
           }
@@ -146,14 +149,78 @@ public final class StyleFields {
     return null;
   }
 
-  private static boolean isTypeKey(final String key) {
-    return MapObjectFactory.TYPE.equals(key) || "type".equals(key);
+  /**
+   * The value filters in which <code>mapping</code> would give two conditions the same
+   * field: two missing fields mapped to one layer field, or a field mapped onto one the
+   * filter already tests. A value filter holds one value per field, so one of the conditions
+   * could not be kept. Each entry describes one clash, for showing to the user; the list is
+   * empty when there are none.
+   */
+  public static List<String> valueFilterConflicts(final MapEx style,
+    final Map<String, String> mapping) {
+    final List<String> conflicts = new ArrayList<>();
+    if (style != null && mapping != null && !mapping.isEmpty()) {
+      valueFilterConflictsDo(style, "", mapping, conflicts);
+    }
+    return conflicts;
+  }
+
+  private static void valueFilterConflictsDo(final MapEx renderer, final String parentPath,
+    final Map<String, String> mapping, final List<String> conflicts) {
+    final String path = childPath(parentPath, renderer.getString("name"));
+    final MapEx filter = getMap(renderer, KEY_FILTER);
+    if (filter != null && TYPE_VALUE_FILTER.equals(MapObjectFactory.getType(filter))) {
+      // New field name (case-insensitive) to the original keys that would end up with it.
+      final Map<String, List<String>> keysByNewName = new LinkedHashMap<>();
+      for (final String key : filter.keySet()) {
+        if (!MultipleAttributeValuesFilter.isTypeKey(filter, key)) {
+          final String newName = remapFieldPath(key, mapping);
+          keysByNewName.computeIfAbsent(newName.toUpperCase(), k -> new ArrayList<>()).add(key);
+        }
+      }
+      for (final List<String> keys : keysByNewName.values()) {
+        if (keys.size() > 1) {
+          conflicts.add(path + ": " + String.join(" and ", keys) + " would both become "
+            + remapFieldPath(keys.get(0), mapping));
+        }
+      }
+    }
+    for (final MapEx child : getChildren(renderer)) {
+      valueFilterConflictsDo(child, path, mapping, conflicts);
+    }
+  }
+
+  /** A copy of a JSON value: maps and collections are copied all the way down. */
+  @SuppressWarnings("unchecked")
+  private static Object deepCopy(final Object value) {
+    if (value instanceof Map) {
+      final JsonObject copy = JsonObject.hash();
+      for (final Entry<String, Object> entry : ((Map<String, Object>)value).entrySet()) {
+        copy.put(entry.getKey(), deepCopy(entry.getValue()));
+      }
+      return copy;
+    } else if (value instanceof Collection) {
+      final List<Object> copy = new ArrayList<>();
+      for (final Object element : (Collection<Object>)value) {
+        copy.add(deepCopy(element));
+      }
+      return copy;
+    } else {
+      return value;
+    }
   }
 
   /**
    * A deep copy of the style with every reference to a field named in <code>mapping</code>
    * rewritten to its new name. Colours, widths, scale ranges, visibility and names all pass
-   * through untouched.
+   * through untouched. Nothing in the result is shared with <code>style</code>, so changing
+   * one never changes the other.
+   * <p>
+   * Where a value filter would end up with two conditions on the same field (see
+   * {@link #valueFilterConflicts}), that filter's fields are all left unrenamed rather than
+   * dropping a condition. The filter then never matches more records than the style meant
+   * to: a condition on a field the layer lacks matches nothing, and shows up as unresolved.
+   * Callers should check for conflicts first and not let the user choose such a mapping.
    *
    * @param mapping old field name to new field name; entries are matched case-insensitively
    *          against the first segment of each reference. It is also the whole whitelist --
@@ -163,10 +230,7 @@ public final class StyleFields {
     if (style == null) {
       return null;
     }
-    if (mapping == null || mapping.isEmpty()) {
-      return JsonObject.hash(style);
-    }
-    return remapDo(style, mapping);
+    return remapDo(style, mapping == null ? Collections.emptyMap() : mapping);
   }
 
   @SuppressWarnings("unchecked")
@@ -194,7 +258,7 @@ public final class StyleFields {
         result.put(key, children);
 
       } else {
-        result.put(key, value);
+        result.put(key, deepCopy(value));
       }
     }
     return result;
@@ -204,7 +268,7 @@ public final class StyleFields {
     final String filterType = MapObjectFactory.getType(filter);
 
     if (TYPE_SQL_FILTER.equals(filterType) || TYPE_QUERY_FILTER.equals(filterType)) {
-      final JsonObject result = JsonObject.hash(filter);
+      final JsonObject result = (JsonObject)deepCopy(filter);
       final String query = filter.getString(KEY_QUERY);
       if (Property.hasValue(query)) {
         result.put(KEY_QUERY, SqlIdentifierScanner.rewrite(query, mapping));
@@ -214,21 +278,27 @@ public final class StyleFields {
 
     if (TYPE_VALUE_FILTER.equals(filterType)) {
       // Rebuild rather than mutate so key order is preserved.
-      final Map<String, Object> renamed = new LinkedHashMap<>();
-      for (final Entry<String, Object> entry : filter.entrySet()) {
-        final String key = entry.getKey();
-        if (isTypeKey(key)) {
-          renamed.put(key, entry.getValue());
-        } else {
-          renamed.put(remapFieldPath(key, mapping), entry.getValue());
+      final Map<String, String> newKeys = new LinkedHashMap<>();
+      final Set<String> newNames = new HashSet<>();
+      boolean clash = false;
+      for (final String key : filter.keySet()) {
+        if (!MultipleAttributeValuesFilter.isTypeKey(filter, key)) {
+          final String newName = remapFieldPath(key, mapping);
+          newKeys.put(key, newName);
+          clash |= !newNames.add(newName.toUpperCase());
         }
       }
       final JsonObject result = JsonObject.hash();
-      result.putAll(renamed);
+      for (final Entry<String, Object> entry : filter.entrySet()) {
+        final String key = entry.getKey();
+        // On a clash keep every key as it was (see remap), rather than lose a condition.
+        final String newKey = clash ? key : newKeys.getOrDefault(key, key);
+        result.put(newKey, deepCopy(entry.getValue()));
+      }
       return result;
     }
 
-    return JsonObject.hash(filter);
+    return (JsonObject)deepCopy(filter);
   }
 
   /** Renames only the first segment, leaving any FK/code-table navigation intact. */

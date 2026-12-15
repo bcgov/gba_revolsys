@@ -63,4 +63,24 @@ public class ValueFilterRoundTripTest {
     Assert.assertFalse(filter.getValues().containsKey(MapObjectFactory.TYPE));
     Assert.assertTrue(filter.test(JsonObject.hash().addValue("TRUCK_ROUTE_IND", "Yes")));
   }
+
+  @Test
+  public void aFieldCalledTypeIsKeptWhenJTypeIsPresent() {
+    // With "j:type" present, MapObjectFactory.getType never reads "type", so it is a field.
+    final MultipleAttributeValuesFilter filter = new MultipleAttributeValuesFilter(
+      JsonObject.hash().addValue(MapObjectFactory.TYPE, "valueFilter").addValue("type", "BRIDGE"));
+
+    Assert.assertEquals("BRIDGE", filter.getValues().get("type"));
+    Assert.assertTrue(filter.test(JsonObject.hash().addValue("type", "BRIDGE")));
+    Assert.assertFalse(filter.test(JsonObject.hash().addValue("type", "TUNNEL")));
+  }
+
+  @Test
+  public void legacyTypeKeyIsDroppedWhenThereIsNoJType() {
+    final MultipleAttributeValuesFilter filter = new MultipleAttributeValuesFilter(
+      JsonObject.hash().addValue("type", "valueFilter").addValue("TRUCK_ROUTE_IND", "Yes"));
+
+    Assert.assertFalse(filter.getValues().containsKey("type"));
+    Assert.assertTrue(filter.test(JsonObject.hash().addValue("TRUCK_ROUTE_IND", "Yes")));
+  }
 }
