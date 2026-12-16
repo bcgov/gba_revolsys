@@ -49,7 +49,12 @@ public class TextStyle extends BaseObjectWithPropertiesAndChange
 
   private static final Map<String, Object> DEFAULT_VALUES = new TreeMap<>();
 
-  private static final Pattern FIELD_PATTERN = Pattern.compile("\\[([\\w.]+)\\]");
+  /**
+   * The <code>[FIELD]</code> tokens in a {@link #getTextName() textName} label. Shared with
+   * {@link StyleFields} so that analysing or rewriting a saved style reads the field
+   * references the same way {@link #getLabel(com.revolsys.record.Record)} resolves them.
+   */
+  static final Pattern FIELD_PATTERN = Pattern.compile("\\[([\\w.]+)\\]");
 
   private static final Set<String> PROPERTY_NAMES = new HashSet<>();
 
