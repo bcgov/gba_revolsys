@@ -101,15 +101,49 @@ public final class SqlIdentifierScanner {
    * like -- because excluding a real column is the damaging direction (see the class
    * comment). Type names in a CAST are handled by the AS rule in {@link #tokens} instead of
    * by listing every SQL type here.
+   * <p>
+   * Words that are keywords only by position are in {@link #OPERATOR_WORDS} (and UNKNOWN is
+   * handled after IS), so a column with one of those names is still found. The Oracle
+   * pseudo-columns SYSDATE and SYSTIMESTAMP are not listed at all: nothing in a query tells
+   * them from a column of that name, which other databases allow, so they are reported and
+   * the user leaves them unmapped.
    */
   private static final Set<String> KEYWORDS = new HashSet<>(
-    Arrays.asList("AND", "OR", "NOT", "NULL", "IS", "IN", "LIKE", "ILIKE", "BETWEEN", "TRUE",
-      "FALSE", "CASE", "WHEN", "THEN", "ELSE", "END", "NULLS", "ASC", "DESC", "CAST", "AS",
-      "DISTINCT", "EXISTS", "ANY", "ALL", "SOME", "SELECT", "FROM", "WHERE", "GROUP", "HAVING",
-      "ORDER", "BY", "JOIN", "INNER", "OUTER", "LEFT", "RIGHT", "FULL", "CROSS", "ON", "UNION",
-      "INTERSECT", "MINUS", "EXCEPT", "ESCAPE", "COLLATE", "UNKNOWN", "CURRENT_DATE",
-      "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER", "LOCALTIME", "LOCALTIMESTAMP",
-      "SYSDATE", "SYSTIMESTAMP"));
+    Arrays.asList("AND", "OR", "NOT", "NULL", "IS", "IN", "LIKE", "TRUE", "FALSE", "CASE",
+      "WHEN", "THEN", "ELSE", "END", "ASC", "DESC", "CAST", "AS", "DISTINCT", "EXISTS", "ANY",
+      "ALL", "SOME", "SELECT", "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "BY", "JOIN",
+      "INNER", "OUTER", "LEFT", "RIGHT", "FULL", "CROSS", "ON", "UNION", "INTERSECT", "EXCEPT",
+      "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER", "LOCALTIME",
+      "LOCALTIMESTAMP"));
+
+  /** The {@link #KEYWORDS} that are a value, so that what follows one follows an operand. */
+  private static final Set<String> OPERAND_KEYWORDS = new HashSet<>(
+    Arrays.asList("NULL", "TRUE", "FALSE", "END", "CURRENT_DATE", "CURRENT_TIME",
+      "CURRENT_TIMESTAMP", "CURRENT_USER", "LOCALTIME", "LOCALTIMESTAMP"));
+
+  /**
+   * Words that are an operator only when they follow an operand, as in
+   * <code>NAME ILIKE 'a%'</code> or <code>A LIKE 'x' ESCAPE '!'</code>. Many are legal
+   * column names (ESCAPE, NULLS and MINUS are not reserved in PostgreSQL), but two operands
+   * cannot be adjacent, so in that position the word cannot be a column; anywhere else it
+   * is one. Includes the word operators of the SpEL a legacy queryFilter can hold.
+   */
+  private static final Set<String> OPERATOR_WORDS = new HashSet<>(
+    Arrays.asList("BETWEEN", "ILIKE", "ESCAPE", "COLLATE", "MINUS", "NULLS", "MATCHES",
+      "INSTANCEOF", "EQ", "NE", "LT", "GT", "LE", "GE", "DIV", "MOD"));
+
+  /**
+   * The methods of a Java String. In <code>PATH.name(</code>, a name here is a method called
+   * on a column in the SpEL of a legacy queryFilter, as in
+   * <code>NAME.startsWith('Hwy')</code>; any other name is a function in a schema or
+   * package, as in <code>MDSYS.SDO_RELATE(...)</code>, and the path is not a column.
+   */
+  private static final Set<String> STRING_METHODS = new HashSet<>();
+  static {
+    for (final java.lang.reflect.Method method : String.class.getMethods()) {
+      STRING_METHODS.add(method.getName());
+    }
+  }
 
   /**
    * Words a new column name is quoted for when written into a query. Unlike
@@ -118,7 +152,8 @@ public final class SqlIdentifierScanner {
    */
   private static final Set<String> RESERVED_WORDS = new HashSet<>(KEYWORDS);
   static {
-    RESERVED_WORDS.addAll(Arrays.asList("ALTER", "ARRAY", "CHECK", "COLUMN", "CONSTRAINT",
+    RESERVED_WORDS.addAll(OPERATOR_WORDS);
+    RESERVED_WORDS.addAll(Arrays.asList("UNKNOWN", "SYSDATE", "SYSTIMESTAMP", "ALTER", "ARRAY", "CHECK", "COLUMN", "CONSTRAINT",
       "CREATE", "DEFAULT", "DELETE", "DROP", "ELSIF", "FETCH", "FOR", "FOREIGN", "GRANT",
       "IF", "INSERT", "INTERVAL", "INTO", "KEY", "LATERAL", "LIMIT", "NATURAL", "OF", "OFFSET",
       "ONLY", "OVER", "PARTITION", "PRIMARY", "REFERENCES", "RETURNING", "REVOKE", "ROW",
@@ -192,7 +227,10 @@ public final class SqlIdentifierScanner {
     return Character.isLetter(c) || c == '_';
   }
 
-  /** True when the word beginning at <code>start</code> is preceded by the keyword AS. */
+  /**
+   * True when the word beginning at <code>start</code> is preceded by the keyword AS or
+   * COLLATE, and so is a type, alias or collation name.
+   */
   private static boolean isAfterAs(final String sql, final int start) {
     int i = start - 1;
     while (i >= 0 && Character.isWhitespace(sql.charAt(i))) {
@@ -203,7 +241,8 @@ public final class SqlIdentifierScanner {
       i--;
     }
     final int wordStart = i + 1;
-    return end - wordStart == 2 && "AS".equalsIgnoreCase(sql.substring(wordStart, end));
+    final String word = sql.substring(wordStart, end);
+    return "AS".equalsIgnoreCase(word) || "COLLATE".equalsIgnoreCase(word);
   }
 
   /**
@@ -274,9 +313,10 @@ public final class SqlIdentifierScanner {
   /**
    * The words in the query that may be column references. String literals, numbers,
    * comments, <code>{...}</code> template variables, SpEL <code>#variables[...]</code>,
-   * function names, unquoted SQL keywords and the word after an <code>AS</code> are all
-   * skipped. For <code>PATH.method(...)</code> the path is the reference and the method is
-   * dropped.
+   * <code>:name</code> parameters, <code>::type</code> casts, function names (with any schema),
+   * unquoted SQL keywords, word operators and the word after an <code>AS</code> are all
+   * skipped. For <code>PATH.method(...)</code>, where the method is a Java String method,
+   * the path is the reference and the method is dropped.
    */
   public static List<Token> tokens(final String sql) {
     final List<Token> tokens = new ArrayList<>();
@@ -284,11 +324,18 @@ public final class SqlIdentifierScanner {
       return tokens;
     }
     final int length = sql.length();
+    // True when the last thing scanned was a value (column, literal, closing bracket), so
+    // that a word next can only be an operator: see OPERATOR_WORDS.
+    boolean afterOperand = false;
+    // True after IS or IS NOT, where UNKNOWN is the truth value, not a column.
+    boolean afterIs = false;
     int i = 0;
     while (i < length) {
       final char c = sql.charAt(i);
 
       if (c == '\'') {
+        afterOperand = true;
+        afterIs = false;
         // String literal. Without this, NAME = 'TRUCK_ROUTE_IND' would look like two
         // column references instead of one.
         i++;
@@ -308,6 +355,8 @@ public final class SqlIdentifierScanner {
       } else if (c == '{') {
         // RecordDefinitionSqlFilter expands these as UriTemplate variables, e.g.
         // '{username}'. They are not columns.
+        afterOperand = true;
+        afterIs = false;
         while (i < length && sql.charAt(i) != '}') {
           i++;
         }
@@ -330,6 +379,8 @@ public final class SqlIdentifierScanner {
       } else if (c == '#') {
         // A SpEL variable in a legacy queryFilter, e.g. #systemProperties['user.name'].
         // Neither the variable nor its index is a column.
+        afterOperand = true;
+        afterIs = false;
         i++;
         while (i < length && isIdentifierPart(sql.charAt(i))) {
           i++;
@@ -340,7 +391,32 @@ public final class SqlIdentifierScanner {
           next = skipWhitespace(sql, i);
         }
 
+      } else if (c == ':' && i + 1 < length && sql.charAt(i + 1) == ':') {
+        // A PostgreSQL cast, NAME::text. The type name is not a column. Only its first
+        // word is skipped: the second of "double precision" is reported, and left unmapped.
+        i = skipWhitespace(sql, i + 2);
+        if (i < length && (sql.charAt(i) == '"' || isIdentifierStart(sql.charAt(i)))) {
+          i = endOfSegment(sql, i);
+          while (i + 1 < length && sql.charAt(i) == '.'
+            && (sql.charAt(i + 1) == '"' || isIdentifierStart(sql.charAt(i + 1)))) {
+            i = endOfSegment(sql, i + 1);
+          }
+        }
+        afterOperand = true;
+        afterIs = false;
+
+      } else if (c == ':' && i + 1 < length && isIdentifierStart(sql.charAt(i + 1))) {
+        // A named parameter placeholder, :name.
+        i++;
+        while (i < length && isIdentifierPart(sql.charAt(i))) {
+          i++;
+        }
+        afterOperand = true;
+        afterIs = false;
+
       } else if (Character.isDigit(c)) {
+        afterOperand = true;
+        afterIs = false;
         while (i < length && (Character.isLetterOrDigit(sql.charAt(i)) || sql.charAt(i) == '.')) {
           i++;
         }
@@ -362,24 +438,52 @@ public final class SqlIdentifierScanner {
 
         final int next = skipWhitespace(sql, i);
         final boolean isCall = next < length && sql.charAt(next) == '(';
+        // The word, when it is one a keyword could be: written quoted, or in a path, it
+        // would be a column.
+        final String word = quoted || segmentEnds.size() > 1 ? null
+          : sql.substring(start, i).toUpperCase();
 
         if (isCall) {
-          // A plain FUNCTION( is not a column. PATH.method( -- the SpEL NAME.startsWith('x')
-          // a legacy queryFilter can hold -- is a column with a method called on it.
+          // FUNCTION( and SCHEMA.FUNCTION( are not columns. PATH.method( -- the SpEL
+          // NAME.startsWith('x') a legacy queryFilter can hold -- is a column with a method
+          // called on it.
           if (segmentEnds.size() > 1) {
             final int pathEnd = segmentEnds.get(segmentEnds.size() - 2);
-            tokens.add(new Token(sql, start, firstSegmentEnd, pathEnd));
+            if (STRING_METHODS.contains(sql.substring(pathEnd + 1, i))) {
+              tokens.add(new Token(sql, start, firstSegmentEnd, pathEnd));
+            }
           }
-        } else if (!quoted && segmentEnds.size() == 1
-          && KEYWORDS.contains(sql.substring(start, i).toUpperCase())) {
-          // A reserved word; written quoted it would be a column.
-        } else if (!isAfterAs(sql, start)) {
-          // What follows AS is a type name (CAST(X AS VARCHAR)) or an alias, never a column.
-          // Cheaper and safer than listing every SQL type name as a keyword.
-          tokens.add(new Token(sql, start, firstSegmentEnd, i));
+          afterOperand = false;
+          afterIs = false;
+        } else if (word != null && KEYWORDS.contains(word)) {
+          // NOT changes nothing: what may follow NAME NOT or IS NOT is what may follow
+          // NAME or IS.
+          if (!"NOT".equals(word)) {
+            afterOperand = OPERAND_KEYWORDS.contains(word);
+            afterIs = "IS".equals(word);
+          }
+        } else if (word != null && afterOperand && OPERATOR_WORDS.contains(word)) {
+          afterOperand = false;
+          afterIs = false;
+        } else if (word != null && afterIs && "UNKNOWN".equals(word)) {
+          afterOperand = true;
+          afterIs = false;
+        } else {
+          // What follows AS is a type name (CAST(X AS VARCHAR)) or an alias, and what follows
+          // COLLATE a collation, never a column. Cheaper and safer than listing every SQL
+          // type name as a keyword.
+          if (!isAfterAs(sql, start)) {
+            tokens.add(new Token(sql, start, firstSegmentEnd, i));
+          }
+          afterOperand = true;
+          afterIs = false;
         }
 
       } else {
+        if (!Character.isWhitespace(c)) {
+          afterOperand = c == ')' || c == ']';
+          afterIs = false;
+        }
         i++;
       }
     }

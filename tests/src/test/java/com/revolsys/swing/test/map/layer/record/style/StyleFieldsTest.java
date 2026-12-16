@@ -40,13 +40,16 @@ public class StyleFieldsTest {
 
   @Test
   public void collectsBreadcrumbForEachReference() {
+    int found = 0;
     for (final StyleFieldReference reference : StyleFields.collect(railwayTracksStyle())) {
       if ("TRACK_NAME".equals(reference.getFieldName())) {
+        found++;
         Assert.assertEquals("Railways (By Scale) > < 1:80,000 (By Type) > Sky Train > Track Name",
           reference.getRendererPath());
         Assert.assertEquals(StyleFieldReference.Kind.TEXT_LABEL, reference.getKind());
       }
     }
+    Assert.assertEquals("TRACK_NAME references", 1, found);
   }
 
   @Test

@@ -28,8 +28,7 @@ public class ValueFilterRoundTripTest {
 
   @Test
   public void serializesAsAParseableTypedMap() {
-    final MultipleAttributeValuesFilter filter = new MultipleAttributeValuesFilter(
-      valueFilterDefinition());
+    final MultipleAttributeValuesFilter filter = fromDefinition(valueFilterDefinition());
     final JsonObject map = filter.toMap();
 
     Assert.assertEquals("valueFilter", MapObjectFactory.getType(map));
@@ -38,8 +37,7 @@ public class ValueFilterRoundTripTest {
 
   @Test
   public void survivesAToMapToObjectRoundTrip() {
-    final MultipleAttributeValuesFilter filter = new MultipleAttributeValuesFilter(
-      valueFilterDefinition());
+    final MultipleAttributeValuesFilter filter = fromDefinition(valueFilterDefinition());
 
     // valueFilter has no registered factory, so toObject hands the map straight back --
     // which is exactly what AbstractRecordLayerRenderer.getFilter expects to receive.
@@ -54,11 +52,18 @@ public class ValueFilterRoundTripTest {
     Assert.assertFalse(rebuilt.test(JsonObject.hash().addValue("TRUCK_ROUTE_IND", "No")));
   }
 
+  /** The filter as the renderer builds it from a definition read from JSON. */
+  private static MultipleAttributeValuesFilter fromDefinition(final JsonObject definition) {
+    final Predicate<MapEx> filter = AbstractRecordLayerRenderer.getFilter(null,
+      JsonObject.hash().addValue("filter", definition));
+    Assert.assertTrue(filter instanceof MultipleAttributeValuesFilter);
+    return (MultipleAttributeValuesFilter)filter;
+  }
+
   @Test
   public void typeKeyIsNotTreatedAsAField() {
     // Before the fix this matched nothing at all, because "j:type" was compared as a field.
-    final MultipleAttributeValuesFilter filter = new MultipleAttributeValuesFilter(
-      valueFilterDefinition());
+    final MultipleAttributeValuesFilter filter = fromDefinition(valueFilterDefinition());
 
     Assert.assertFalse(filter.getValues().containsKey(MapObjectFactory.TYPE));
     Assert.assertTrue(filter.test(JsonObject.hash().addValue("TRUCK_ROUTE_IND", "Yes")));
@@ -67,7 +72,7 @@ public class ValueFilterRoundTripTest {
   @Test
   public void aFieldCalledTypeIsKeptWhenJTypeIsPresent() {
     // With "j:type" present, MapObjectFactory.getType never reads "type", so it is a field.
-    final MultipleAttributeValuesFilter filter = new MultipleAttributeValuesFilter(
+    final MultipleAttributeValuesFilter filter = fromDefinition(
       JsonObject.hash().addValue(MapObjectFactory.TYPE, "valueFilter").addValue("type", "BRIDGE"));
 
     Assert.assertEquals("BRIDGE", filter.getValues().get("type"));
@@ -77,10 +82,25 @@ public class ValueFilterRoundTripTest {
 
   @Test
   public void legacyTypeKeyIsDroppedWhenThereIsNoJType() {
-    final MultipleAttributeValuesFilter filter = new MultipleAttributeValuesFilter(
+    final MultipleAttributeValuesFilter filter = fromDefinition(
       JsonObject.hash().addValue("type", "valueFilter").addValue("TRUCK_ROUTE_IND", "Yes"));
 
     Assert.assertFalse(filter.getValues().containsKey("type"));
     Assert.assertTrue(filter.test(JsonObject.hash().addValue("TRUCK_ROUTE_IND", "Yes")));
+  }
+
+  @Test
+  public void aFilterBuiltInCodeKeepsAFieldCalledType() {
+    // The constructor takes field values, not a definition: nothing is a discriminator.
+    final MultipleAttributeValuesFilter filter = new MultipleAttributeValuesFilter(
+      JsonObject.hash().addValue("type", "BRIDGE"));
+
+    Assert.assertEquals("BRIDGE", filter.getValues().get("type"));
+    Assert.assertFalse(filter.test(JsonObject.hash().addValue("type", "TUNNEL")));
+
+    // Saved and read back, "j:type" is the discriminator and "type" is still the field.
+    final MultipleAttributeValuesFilter restored = fromDefinition(filter.toMap());
+    Assert.assertEquals("BRIDGE", restored.getValues().get("type"));
+    Assert.assertFalse(restored.test(JsonObject.hash().addValue("type", "TUNNEL")));
   }
 }

@@ -35,17 +35,31 @@ public class MultipleAttributeValuesFilter implements Predicate<MapEx>, MapSeria
     return "type".equals(key) && !filter.containsKey(MapObjectFactory.TYPE);
   }
 
-  private static void removeTypeKey(final Map<String, Object> values) {
-    if (values.containsKey(MapObjectFactory.TYPE)) {
-      values.remove(MapObjectFactory.TYPE);
+  /**
+   * The field values of a filter definition read from JSON: a copy without its type
+   * discriminator (see {@link #isTypeKey}). Left in, the discriminator would be compared as
+   * a field no record has, and the filter would match nothing.
+   * <p>
+   * This is for definitions only. The constructor and {@link #setValues} take field values
+   * and keep every key, so a filter built in code can test a field called <code>type</code>.
+   */
+  public static Map<String, Object> fieldValues(final Map<String, ? extends Object> definition) {
+    final Map<String, Object> fieldValues = new LinkedHashMap<>(definition);
+    if (fieldValues.containsKey(MapObjectFactory.TYPE)) {
+      fieldValues.remove(MapObjectFactory.TYPE);
     } else {
-      values.remove("type");
+      fieldValues.remove("type");
     }
+    return fieldValues;
   }
 
   /** The values to match. */
   private Map<String, ? extends Object> values = Collections.emptyMap();
 
+  /**
+   * @param values the value each field must have. Every key is a field: for a filter
+   *          definition read from JSON, pass {@link #fieldValues} of it.
+   */
   public MultipleAttributeValuesFilter(final Map<String, ? extends Object> values) {
     setValues(values);
   }
@@ -58,12 +72,7 @@ public class MultipleAttributeValuesFilter implements Predicate<MapEx>, MapSeria
     if (values == null) {
       this.values = Collections.emptyMap();
     } else {
-      // The filter definition map read from JSON still carries the type discriminator.
-      // Leaving it in would make test() compare a non-existent "j:type" field on every
-      // record and therefore match nothing.
-      final Map<String, Object> fieldValues = new LinkedHashMap<>(values);
-      removeTypeKey(fieldValues);
-      this.values = fieldValues;
+      this.values = new LinkedHashMap<>(values);
     }
   }
 

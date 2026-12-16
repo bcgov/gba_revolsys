@@ -125,7 +125,60 @@ public class SqlIdentifierScannerTest {
   public void niladicFunctionsAreNotColumns() {
     Assert.assertEquals(Arrays.asList("WHEN_UPDATED"),
       tokenText("WHEN_UPDATED < CURRENT_TIMESTAMP"));
-    Assert.assertEquals(Arrays.asList("WHEN_UPDATED"), tokenText("WHEN_UPDATED < SYSDATE"));
+  }
+
+  @Test
+  public void oraclePseudoColumnsAreReported() {
+    // SYSDATE is a legal column name outside Oracle and nothing here tells the two apart,
+    // so it is reported (and left unmapped) rather than risk hiding a real column.
+    Assert.assertEquals(Arrays.asList("WHEN_UPDATED", "SYSDATE"),
+      tokenText("WHEN_UPDATED < SYSDATE"));
+  }
+
+  @Test
+  public void operatorWordsAreColumnsExceptAfterAnOperand() {
+    Assert.assertEquals(Arrays.asList("NAME"), tokenText("NAME ILIKE 'a%'"));
+    Assert.assertEquals(Arrays.asList("NAME"), tokenText("NAME NOT ILIKE 'a%'"));
+    Assert.assertEquals(Arrays.asList("NAME"), tokenText("NAME LIKE 'a!%' ESCAPE '!'"));
+    Assert.assertEquals(Arrays.asList("A", "B"), tokenText("A NOT BETWEEN 1 AND 2 OR B = 1"));
+    Assert.assertEquals(Arrays.asList("NAME"), tokenText("UPPER(NAME) COLLATE \"C\" = 'A'"));
+
+    // The same words where an operand belongs are columns.
+    Assert.assertEquals(Arrays.asList("ESCAPE"), tokenText("ESCAPE = 'Y'"));
+    Assert.assertEquals(Arrays.asList("A", "ESCAPE"), tokenText("A = 1 AND ESCAPE = 'Y'"));
+    Assert.assertEquals(Arrays.asList("A", "NULLS"), tokenText("A = 1 AND NOT (NULLS > 2)"));
+    Assert.assertEquals(Arrays.asList("MINUS", "ILIKE"), tokenText("MINUS = 1 OR ILIKE = 2"));
+    Assert.assertEquals("ESCAPE_IND = 'Y'",
+      rewriteAll("ESCAPE = 'Y'", mapping("ESCAPE", "ESCAPE_IND")));
+  }
+
+  @Test
+  public void unknownIsAColumnExceptAfterIs() {
+    Assert.assertEquals(Arrays.asList("FLAG"), tokenText("FLAG IS UNKNOWN"));
+    Assert.assertEquals(Arrays.asList("FLAG"), tokenText("FLAG IS NOT UNKNOWN"));
+    Assert.assertEquals(Arrays.asList("UNKNOWN"), tokenText("UNKNOWN = 'Y'"));
+    Assert.assertEquals(Arrays.asList("A", "UNKNOWN"), tokenText("A IS NULL AND NOT UNKNOWN"));
+  }
+
+  @Test
+  public void speLWordOperatorsAreNotColumns() {
+    Assert.assertEquals(Arrays.asList("NAME"), tokenText("NAME matches '^Hwy.*'"));
+    Assert.assertEquals(Arrays.asList("A", "B"), tokenText("A lt 5 and B ge 2"));
+    Assert.assertEquals(Arrays.asList("LT"), tokenText("LT = 5"));
+  }
+
+  @Test
+  public void schemaOfAFunctionIsNotAColumn() {
+    Assert.assertEquals(Arrays.asList("GEOMETRY"),
+      tokenText("MDSYS.SDO_RELATE(GEOMETRY, 'x') = 'TRUE'"));
+    Assert.assertEquals(Arrays.asList("NAME"), tokenText("public.unaccent(NAME) = 'a'"));
+  }
+
+  @Test
+  public void parametersAndCastsAreNotColumns() {
+    Assert.assertEquals(Arrays.asList("OWNER"), tokenText("OWNER = :username"));
+    Assert.assertEquals(Arrays.asList("CODE", "B"), tokenText("CODE::text = 'A' AND B = 1"));
+    Assert.assertEquals(Arrays.asList("CODE"), tokenText("CODE :: pg_catalog.varchar = 'A'"));
   }
 
   @Test

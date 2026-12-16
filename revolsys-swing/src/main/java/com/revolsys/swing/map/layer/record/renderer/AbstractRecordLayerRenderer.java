@@ -72,7 +72,9 @@ public abstract class AbstractRecordLayerRenderer extends AbstractLayerRenderer<
       filterDefinition = JsonObject.hash(filterDefinition);
       final String type = MapObjectFactory.getType(filterDefinition);
       if ("valueFilter".equals(type)) {
-        return new MultipleAttributeValuesFilter(filterDefinition);
+        // The definition still holds its type discriminator, which is not a field.
+        return new MultipleAttributeValuesFilter(
+          MultipleAttributeValuesFilter.fieldValues(filterDefinition));
       } else if ("queryFilter".equals(type)) {
         String query = (String)filterDefinition.remove("query");
         if (Property.hasValue(query)) {

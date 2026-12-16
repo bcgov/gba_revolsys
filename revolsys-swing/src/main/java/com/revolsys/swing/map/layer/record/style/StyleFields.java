@@ -252,7 +252,7 @@ public final class StyleFields {
           if (child instanceof Map) {
             children.add(remapDo(toMapEx((Map<String, Object>)child), mapping));
           } else {
-            children.add(child);
+            children.add(deepCopy(child));
           }
         }
         result.put(key, children);

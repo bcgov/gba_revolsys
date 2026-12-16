@@ -140,8 +140,26 @@ public final class FieldMappingDialog {
    * Guesses a sensible default: an exact match first, then the candidate sharing the most
    * underscore-delimited words with the missing field. A field already guessed for another
    * row is not guessed again, as two style fields rarely mean the same layer field and a
-   * value filter cannot test one field twice.
+   * value filter cannot test one field twice. Nor is a guess that, with those made so far,
+   * would give a value filter two conditions on one field -- such as a field the filter
+   * already tests -- so the dialog never opens showing a conflict.
+   *
+   * @param guesses the guesses made for the rows before this one, by missing field
    */
+  private static String guess(final String missingField, final List<String> candidates,
+    final Map<String, String> guesses, final MapEx style) {
+    final Set<String> alreadyGuessed = new HashSet<>(guesses.values());
+    final List<String> allowed = new ArrayList<>();
+    final Map<String, String> mapping = new LinkedHashMap<>(guesses);
+    for (final String candidate : candidates) {
+      mapping.put(missingField, candidate);
+      if (StyleFields.valueFilterConflicts(style, mapping).isEmpty()) {
+        allowed.add(candidate);
+      }
+    }
+    return guess(missingField, allowed, alreadyGuessed);
+  }
+
   private static String guess(final String missingField, final List<String> candidates,
     final Set<String> alreadyGuessed) {
     for (final String candidate : candidates) {
@@ -254,7 +272,7 @@ public final class FieldMappingDialog {
     addHeadings(grid);
 
     final Map<String, ComboBox<String>> fields = new LinkedHashMap<>();
-    final Set<String> guessed = new HashSet<>();
+    final Map<String, String> guesses = new LinkedHashMap<>();
     int row = 1;
     for (final String missingField : compatibility.getMissingFields()) {
       final List<String> options = new ArrayList<>();
@@ -263,9 +281,9 @@ public final class FieldMappingDialog {
 
       final ComboBox<String> comboBox = ComboBox.newComboBox("map_" + missingField, options,
         name -> UNMAPPED.equals(name) ? UNMAPPED : layer.getFieldTitle((String)name));
-      final String guess = guess(missingField, candidates, guessed);
+      final String guess = guess(missingField, candidates, guesses, style);
       if (guess != null) {
-        guessed.add(guess);
+        guesses.put(missingField, guess);
       }
       comboBox.setSelectedItem(guess == null ? UNMAPPED : guess);
       comboBox.setToolTipText("The field on '" + layer.getName() + "' to use in place of "
