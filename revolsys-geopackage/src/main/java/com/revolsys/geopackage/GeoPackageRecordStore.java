@@ -45,6 +45,7 @@ import com.revolsys.jdbc.field.JdbcFieldDefinition;
 import com.revolsys.jdbc.io.AbstractJdbcRecordStore;
 import com.revolsys.jdbc.io.JdbcRecordDefinition;
 import com.revolsys.jdbc.io.JdbcRecordStoreSchema;
+import com.revolsys.record.io.RecordIterator;
 import com.revolsys.record.io.RecordWriter;
 import com.revolsys.record.query.CollectionValue;
 import com.revolsys.record.query.ColumnReference;
@@ -464,6 +465,11 @@ public class GeoPackageRecordStore extends AbstractJdbcRecordStore {
   @Override
   public boolean isSchemaExcluded(final String schemaName) {
     return false;
+  }
+
+  @Override
+  public RecordIterator newIterator(final Query query, final Map<String, Object> properties) {
+    return new GeoPackageJdbcQueryIterator(this, query, properties);
   }
 
   @Override
