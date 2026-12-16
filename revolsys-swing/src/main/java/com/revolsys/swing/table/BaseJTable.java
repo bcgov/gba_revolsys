@@ -547,7 +547,9 @@ public class BaseJTable extends JXTable {
         setRowSorter(rowSorter);
       }
     } else {
-      setRowSorter(null);
+      if (getRowSorter() != null) {
+        setRowSorter(null);
+      }
     }
   }
 
