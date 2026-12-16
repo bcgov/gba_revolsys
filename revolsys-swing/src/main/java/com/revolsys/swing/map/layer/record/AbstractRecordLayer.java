@@ -402,7 +402,7 @@ public abstract class AbstractRecordLayer extends AbstractLayer implements
         canAdd.and(AbstractRecordLayer::isCanPasteRecords), AbstractRecordLayer::pasteRecords,
         true);
 
-      menu.addMenuItem("style", 0, "Layer Style", "palette", AbstractRecordLayer::isHasGeometry,
+      menu.addMenuItem("style", 0, "Edit Layer Style", "palette", AbstractRecordLayer::isHasGeometry,
         (final AbstractRecordLayer layer) -> layer.showProperties("Style"), false);
 
       PreferenceFields.addField("com.revolsys.gis", PREFERENCE_NEW_RECORD_SHOWS_FORM);
